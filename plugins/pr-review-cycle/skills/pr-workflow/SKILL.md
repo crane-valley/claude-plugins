@@ -65,8 +65,6 @@ review: judge the PR on checks and human review state alone.
 Known behaviour, applied only to bots in the active set (verify against what
 the bot actually does here):
 
-- Copilot (`copilot-pull-request-reviewer`): reviews on PR creation when the
-  repository enables it and re-reviews on push. Never re-request it.
 - Codex (`chatgpt-codex-connector`): reviews on PR creation and decides by
   itself whether a later push needs a review. Never re-request it and never
   mention it in a comment (any mention triggers it). No Codex review on a new

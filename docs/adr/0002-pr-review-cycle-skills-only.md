@@ -30,7 +30,7 @@ Chosen: skills only.
 
 - Reviewers are observed, not configured. The active bot set is the bots
   that reviewed this PR or recent PRs in the same repository; only those are
-  waited for. Notes on Copilot, Codex and Gemini apply only when that bot is
+  waited for. Notes on Codex and Gemini apply only when that bot is
   active. An empty set means the repository has no AI review.
 - Human review is read from `reviewDecision`, requested reviewers, branch
   protection and rulesets, open threads by people, and project instructions.

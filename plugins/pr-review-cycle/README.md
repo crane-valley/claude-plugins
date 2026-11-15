@@ -54,11 +54,10 @@ The plugin assumes no reviewer. For each PR it determines from live GitHub state
 
 ### AI review bots
 
-Built-in knowledge of three bots, applied only when that bot is active in the repo:
+Built-in knowledge of two bots, applied only when that bot is active in the repo:
 
 | Bot | Behavior | Re-request action |
 | --- | --- | --- |
-| GitHub Copilot | Re-reviews on push | Never re-requested |
 | ChatGPT Codex connector | Decides by itself whether a push needs review; silence after a wait counts as done | Never re-requested or mentioned |
 | Gemini Code Assist | Reviews on PR creation | Re-requested with `/gemini review` after each fix push |
 
