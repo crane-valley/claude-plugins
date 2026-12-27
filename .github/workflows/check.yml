@@ -32,7 +32,7 @@ jobs:
 
       # Function hooks are early access, so CI pins the CLI the plugins were last verified with.
       - name: Install Claude Code
-        run: npm install -g @anthropic-ai/claude-code@2.1.288
+        run: npm install -g @anthropic-ai/claude-code@2.1.354
 
       - name: Validate marketplace
         run: claude plugin validate .
