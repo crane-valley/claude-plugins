@@ -28,7 +28,7 @@ claude plugin test plugins/<name>
 
 `claude plugin test` applies only to plugins with a hooks module (`hooks/hooks.json`); a skills-only plugin such as pr-review-cycle is checked with `claude plugin validate` alone.
 
-A plugin's `tsconfig.json` extends `.claude-plugin/types/tsconfig.json` and includes `.claude-plugin/types`; Claude Code writes `<plugin>/.claude-plugin/types/` (the engine's API declarations plus that `tsconfig.json`) whenever it loads the plugin from a local folder, e.g. `claude --plugin-dir plugins/<name>`, which works even without a login: the run exits "Not logged in" but the types are already written. After that, `npx -p typescript@5 tsc -p plugins/<name>` type-checks the plugin (CI does the same); the folder is git-ignored.
+A plugin's `tsconfig.json` extends `.claude-plugin/types/tsconfig.json` and includes `.claude-plugin/types`; Claude Code writes `<plugin>/.claude-plugin/types/` (the engine's API declarations plus that `tsconfig.json`) when it loads the plugin from a local folder, but on recent versions only in an interactive session, e.g. `claude --plugin-dir plugins/<name>`. A headless `-p` run no longer writes them (checked on 2.1.354). Claude Code 2.1.288 still writes them in a headless run, even without a login: the run exits "Not logged in" but the types are written. CI uses that version for this step; see `.github/workflows/check.yml`. After that, `npx -p typescript@5 tsc -p plugins/<name>` type-checks the plugin (CI does the same); the folder is git-ignored.
 
 ## Contact
 
