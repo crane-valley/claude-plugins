@@ -7,8 +7,14 @@ export type RateLimit = {
 }
 
 export type CacheCountdown = {
-  sentAt: EpochMs
+  expiresAt: EpochMs
+  ttlMs: number
   estimated: boolean
+}
+
+export type PromptCache = {
+  expiresAt?: EpochMs
+  ttl: '5m' | '1h'
 }
 
 export type CreditsReading = {
@@ -23,7 +29,7 @@ export type SessionSnapshot = {
   startedAt: EpochMs
   percent: number | null
   tokens: number | null
-  window: number
+  limit: number
   top: { name: string; tokens: number; color: string }[]
   otherTokens: number
   limits: RateLimit[]

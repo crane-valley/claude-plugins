@@ -1,6 +1,6 @@
 {
   "name": "session-band",
-  "version": "0.2.4",
+  "version": "0.3.0",
   "description": "Prompt cache countdown, session cost, rate limits and context window usage in the band above the prompt",
   "author": { "name": "Crane Valley LLC", "email": "oss@crane-valley.co.jp" },
   "license": "MIT",
@@ -9,7 +9,7 @@
     "cacheTtl": {
       "type": "string",
       "title": "Prompt cache TTL",
-      "description": "The cache TTL your main thread uses; the plugin cannot read it from the engine",
+      "description": "The cache TTL your main thread uses; needed only until a resumed session's first response and on Claude Code versions that do not report expiry",
       "options": ["5m", "1h"],
       "default": "5m"
     },

@@ -238,6 +238,71 @@ test('warns in the last five minutes of a 1h cache', { options: { cacheTtl: '1h'
   expect((await late.find({ type: 'Text', text: '4:00' }))?.props.color).toBe('warning')
 })
 
+test('takes the expiry and TTL from the engine over the configured TTL', async ($, on) => {
+  const measured = usage([])
+  const reported = Object.assign(measured, { promptCache: { isWarm: true, expiresAt: 50 * 60_000, ttl: '1h' as const } })
+  const clock = engine(on, reported)
+  on('turn.step', async function* () {
+    return {
+      turnId: 't',
+      index: 0,
+      answer: '',
+      toolUses: [],
+      stopReason: 'end_turn' as const,
+      usage: { model: 'm', input_tokens: 10, output_tokens: 10, cache_read_input_tokens: 5000, cache_creation_input_tokens: 0 },
+    }
+  })
+  const step = $.turn.step({ turnId: 't', index: 0, model: 'm', messageCount: 1 })
+  for await (const _ of step) {
+  }
+  await step.result
+
+  const answered = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await answered.find({ text: '50:00' })).toBeDefined()
+  await answered.unmount()
+
+  await clock.advance(46 * 60_000)
+  const late = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await late.find({ type: 'Text', text: '4:00' }))?.props.color).toBe('warning')
+  await late.unmount()
+
+  // The engine renews the expiry between turns, without a main-thread step.
+  reported.promptCache.expiresAt = 100 * 60_000
+  await $.session.measure({ context: measured.context, rateLimits: [], changed: ['context'] })
+  const renewed = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await renewed.find({ text: '54:00' })).toBeDefined()
+})
+
+test('keeps the cache row dropped after compaction while the engine still reports the old expiry', async ($, on) => {
+  const measured = usage([])
+  engine(on, Object.assign(measured, { promptCache: { isWarm: true, expiresAt: 50 * 60_000, ttl: '1h' as const } }))
+  await $.classic.SessionStart({ source: 'resume', seconds_since_last_response: 60 })
+  await $.session.compact({ trigger: 'manual', messages: SUMMARY })
+  await $.session.measure({ context: measured.context, rateLimits: [], changed: ['context'] })
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ text: 'Session' })).toBeDefined()
+  expect(await ui.find({ text: 'Cache' })).toBeUndefined()
+})
+
+test('reads a cache the engine says outlived five minutes as a 1h one on resume', async ($, on) => {
+  engine(on, usage([]))
+  await $.classic.SessionStart({ source: 'resume', seconds_since_last_response: 1200, prompt_cache_likely_expired: false })
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ text: '40:00' })).toBeDefined()
+})
+
+test('measures the context fill against the auto-compaction threshold', async ($, on) => {
+  const measured = usage([])
+  measured.context.breakdown!.autoCompactThreshold = 500_000
+  engine(on, measured)
+  await $.session.measure({ context: measured.context, rateLimits: [], changed: ['context'] })
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ text: /50%  250k \/ 500k/ })).toBeDefined()
+})
+
 test('hides the main thread rows while an agent is on screen', async ($, on) => {
   engine(on, usage([{ kind: 'five_hour', percentUsed: 80, resetsAt: '2100-01-01T00:00:00Z' }]))
   await $.classic.SessionStart({ source: 'resume', seconds_since_last_response: 60 })
