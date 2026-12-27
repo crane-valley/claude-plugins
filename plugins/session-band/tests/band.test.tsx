@@ -6,7 +6,7 @@ const SURFACES = ['terminal', 'desktop'] as const
 const BAND = {
   plugin: 'session-band',
   component: 'AbovePrompt',
-  props: { hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: 120, scroll: { offset: 0, bodyRows: 12 }, view: {} },
+  props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 120, scroll: { offset: 0, bodyRows: 12 }, view: {} },
 } as const
 
 // The test's hooks stand for the engine, which draws nothing of its own in the band.

@@ -47,14 +47,14 @@ jobs:
             fi
           done
 
-      # The engine writes a plugin's API types beside it when it loads the plugin, before the login
-      # check, so this run fails with "Not logged in" yet leaves the types; the test catches a CLI
-      # that stops writing them.
+      # Claude Code 2.1.288 writes a plugin's API types beside it even in a headless run with no login:
+      # the run fails with "Not logged in" but leaves the types. 2.1.354 no longer does, so this step
+      # stays on the older version.
       - name: Type-check plugins
         run: |
           for dir in plugins/*/; do
             [ -f "$dir/tsconfig.json" ] || continue
-            timeout 120 claude --plugin-dir "$dir" -p ok --max-turns 1 < /dev/null > /dev/null 2>&1 || true
+            timeout 120 npx -y @anthropic-ai/claude-code@2.1.288 --plugin-dir "$dir" -p ok --max-turns 1 < /dev/null > /dev/null 2>&1 || true
             if [ ! -f "$dir/.claude-plugin/types/tsconfig.json" ]; then
               echo "::error::Claude Code did not write the engine types for $dir"
               exit 1
