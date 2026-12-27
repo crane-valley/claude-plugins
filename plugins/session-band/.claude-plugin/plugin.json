@@ -9,7 +9,7 @@
     "cacheTtl": {
       "type": "string",
       "title": "Prompt cache TTL",
-      "description": "The cache TTL your main thread uses; the plugin cannot read it from the engine",
+      "description": "The cache TTL your main thread uses; needed only until a resumed session's first response and on Claude Code versions that do not report expiry",
       "options": ["5m", "1h"],
       "default": "5m"
     },

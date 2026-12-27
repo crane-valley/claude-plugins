@@ -40,3 +40,5 @@ as expired rather than warm.
 - Good: one install, one `/config` section, one test suite.
 - Bad: the module grows with each row; split into another plugin only when
   a feature no longer belongs in the band.
+
+Amended 2026-12-27: the TTL is read from the engine where it reports one; see ADR 0004.
