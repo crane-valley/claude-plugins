@@ -6,7 +6,7 @@ const SURFACES = ['terminal', 'desktop'] as const
 const BAND = {
   plugin: 'session-band',
   component: 'AbovePrompt',
-  props: { hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: 120, scroll: { offset: 0, bodyRows: 12 }, view: {} },
+  props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 120, scroll: { offset: 0, bodyRows: 12 }, view: {} },
 } as const
 
 // The test's hooks stand for the engine, which draws nothing of its own in the band.
@@ -204,6 +204,49 @@ test('drops the cache row and re-reads the context window after a model switch',
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await ui.find({ text: 'Cache' })).toBeUndefined()
   expect(await ui.find({ text: /50%  100k \/ 200k/ })).toBeDefined()
+})
+
+test('keeps the restored countdown when a resume restores the session model', async ($, on) => {
+  engine(on, usage([]))
+  await $.classic.SessionStart({ source: 'resume', seconds_since_last_response: 60 })
+  await $.classic.PostModelSwitch({
+    from_model: 'model-a',
+    to_model: 'model-b',
+    requested_model: 'model-b',
+    source: 'resume',
+    context_tokens: 1000,
+    prompt_cache_warm: true,
+    cache_ttl: '5m',
+    estimated_cache_write_usd: 0.01,
+    pricing: 'catalog',
+  })
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ text: '4:00' })).toBeDefined()
+})
+
+test('warns in the last five minutes of a 1h cache', { options: { cacheTtl: '1h' } }, async ($, on) => {
+  const clock = engine(on, usage([]))
+  await $.classic.SessionStart({ source: 'resume', seconds_since_last_response: 54 * 60 })
+
+  const early = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await early.find({ type: 'Text', text: '6:00' }))?.props.color).toBeUndefined()
+  await early.unmount()
+
+  await clock.advance(120_000)
+  const late = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await late.find({ type: 'Text', text: '4:00' }))?.props.color).toBe('warning')
+})
+
+test('hides the main thread rows while an agent is on screen', async ($, on) => {
+  engine(on, usage([{ kind: 'five_hour', percentUsed: 80, resetsAt: '2100-01-01T00:00:00Z' }]))
+  await $.classic.SessionStart({ source: 'resume', seconds_since_last_response: 60 })
+
+  const ui = await $.ui.mount({ ...BAND, props: { ...BAND.props, view: { agentId: 'a1' } }, surface: 'desktop' })
+  expect(await ui.find({ text: 'Session' })).toBeDefined()
+  expect(await ui.find({ text: 'Limits' })).toBeDefined()
+  expect(await ui.find({ text: 'Cache' })).toBeUndefined()
+  expect(await ui.find({ text: 'Context' })).toBeUndefined()
 })
 
 test('counts the cache from the start of a request that touched the cache', async ($, on) => {

@@ -197,6 +197,7 @@ const refresh = async ($: EngineInterface, showCredits: boolean) => {
 export const register: Register = (on, options) => {
   // The plugin cannot observe the TTL the engine requested, so the person states it.
   const ttlMs = TTL_MS[String(options.cacheTtl)] ?? TTL_MS['5m']!
+  const cacheWarnMs = ttlMs === TTL_MS['1h'] ? 5 * MINUTE_MS : MINUTE_MS
   const showCost = options.showCost !== false
   const showCredits = options.showCredits === true
   let bootstrapping = false
@@ -276,7 +277,10 @@ export const register: Register = (on, options) => {
     if (e.agent_id !== undefined) {
       return next(e)
     }
-    await update($, cache, () => null)
+    // A resume switches back to the model that wrote the cache, so the restored countdown still holds.
+    if (e.source !== 'resume') {
+      await update($, cache, () => null)
+    }
     const result = await next(e)
     // The new model may have another context window; session.measure waits for its first response.
     await refresh($, showCredits)
@@ -315,11 +319,10 @@ export const register: Register = (on, options) => {
       })
     }
     const cr = showCredits ? await read($, credits) : null
-    if (c === null && s === null) {
-      return below
-    }
     const now = await $.clock.now()
     const { Box, Text } = $.ui.resolve(e)
+    // An agent has its own cache and context window; cost and limits cover the whole session.
+    const mainInView = e.props.view.agentId === undefined
     const label = (text: string) => (
       <Box width={LABEL_WIDTH} flexShrink={0}>
         <Text dimColor>{text}</Text>
@@ -327,12 +330,12 @@ export const register: Register = (on, options) => {
     )
     const rows: RenderElement[] = []
 
-    if (c !== null) {
+    if (c !== null && mainInView) {
       const left = c.sentAt + ttlMs - now
       rows.push(
         <Box flexDirection="row" key="cache">
           {label('Cache')}
-          <Text color={left > 0 ? undefined : 'warning'}>{left > 0 ? clock(left) : 'expired'}</Text>
+          <Text color={left > cacheWarnMs ? undefined : 'warning'}>{left > 0 ? clock(left) : 'expired'}</Text>
           {left > 0 && c.estimated ? <Text dimColor>{'  estimated'}</Text> : null}
         </Box>,
       )
@@ -357,12 +360,13 @@ export const register: Register = (on, options) => {
         live.push({ kind: 'usage_credits', percentUsed: cr.percentUsed, resetsAt: null })
       }
       if (live.length > 0) {
+        // The desktop app's font draws the empty-cell glyph taller than a row; only truncated text is clipped to it.
         rows.push(
           <Box flexDirection="row" key="limits">
             {label('Limits')}
             <Box flexDirection="row" flexWrap="wrap" columnGap={4}>
               {live.map(l => (
-                <Text>
+                <Text wrap="truncate-end">
                   {`${LIMIT_NAMES[l.kind] ?? l.kind} `}
                   <Text color={severity(l.percentUsed)} dimColor={severity(l.percentUsed) === undefined}>{bar(l.percentUsed)}</Text>
                   {` ${l.percentUsed}%`}
@@ -373,7 +377,9 @@ export const register: Register = (on, options) => {
           </Box>,
         )
       }
+    }
 
+    if (s !== null && mainInView) {
       const filled = s.percent === null ? 0 : Math.min(CONTEXT_BAR_CELLS, Math.round((s.percent / 100) * CONTEXT_BAR_CELLS))
       const cells = segments(filled, [...s.top.map(c => c.tokens), s.otherTokens])
       const unattributed = filled - cells.slice(0, s.top.length).reduce((a, b) => a + b, 0)
@@ -396,6 +402,9 @@ export const register: Register = (on, options) => {
       )
     }
 
+    if (rows.length === 0) {
+      return below
+    }
     // AbovePrompt is one band shared by every plugin; wrapping keeps their rows instead of replacing them.
     return below ? <Box flexDirection="column">{below}{rows}</Box> : <Box flexDirection="column">{rows}</Box>
   })
