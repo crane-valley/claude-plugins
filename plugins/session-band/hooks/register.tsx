@@ -1,6 +1,6 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, RenderElement } from 'claude-code'
-import type { CreditsReading, RateLimit } from '../types'
+import type { EngineInterface, Register, RenderElement, SessionUsage } from 'claude-code'
+import type { CacheCountdown, CreditsReading, PromptCache, RateLimit } from '../types'
 
 const LABEL_WIDTH = 9
 const LIMIT_BAR_CELLS = 10
@@ -9,6 +9,8 @@ const TOP_CATEGORIES = 3
 const SECOND_MS = 1000
 const MINUTE_MS = 60 * SECOND_MS
 const TTL_MS: Record<string, number> = { '5m': 5 * MINUTE_MS, '1h': 60 * MINUTE_MS }
+// Claude Code 2.1.288, whose types CI checks against, does not report promptCache.
+type Usage = SessionUsage & { promptCache?: PromptCache }
 const STEP_REFRESH_MS = 5 * SECOND_MS
 // The endpoint behind Claude Code's /usage "Usage credits"; undocumented, so every field is checked.
 const CREDITS_URL = 'https://api.anthropic.com/api/oauth/usage'
@@ -169,10 +171,16 @@ const pollCredits = async ($: EngineInterface) => {
   })
 }
 
+const engineCache = ({ expiresAt, ttl }: PromptCache): CacheCountdown | null =>
+  expiresAt === undefined ? null : { expiresAt, ttlMs: TTL_MS[ttl]!, estimated: false }
+
 const refresh = async ($: EngineInterface, showCredits: boolean) => {
   // 'full' sends a token-count request per MCP tool and memory file on every turn; 'summary' is local.
-  const usage = await $.session.usage({ breakdown: 'summary' })
-  const used = (usage.context.breakdown?.categories ?? [])
+  const usage: Usage = await $.session.usage({ breakdown: 'summary' })
+  const { tokens, breakdown } = usage.context
+  // Auto-compaction can run long before the model's window is full, so the fill is measured against it.
+  const limit = breakdown?.autoCompactThreshold ?? usage.context.window
+  const used = (breakdown?.categories ?? [])
     .filter(c => c.kind === 'used')
     .sort((a, b) => b.tokens - a.tokens)
   const limits: RateLimit[] = usage.rateLimits.map(l => {
@@ -182,11 +190,16 @@ const refresh = async ($: EngineInterface, showCredits: boolean) => {
   if (showCredits) {
     await pollCredits($)
   }
+  const { promptCache } = usage
+  if (promptCache !== undefined) {
+    // A row dropped by a compaction or model switch stays dropped until the next request caches again.
+    await update($, cache, prev => (prev === null ? null : engineCache(promptCache)))
+  }
   await update($, snapshot, () => ({
     startedAt: usage.startedAt,
-    percent: usage.context.percent ?? null,
-    tokens: usage.context.tokens ?? null,
-    window: usage.context.window,
+    percent: tokens === undefined ? null : Math.round((tokens / limit) * 100),
+    tokens: tokens ?? null,
+    limit,
     top: used.slice(0, TOP_CATEGORIES).map(({ name, tokens, color }) => ({ name, tokens, color })),
     otherTokens: used.slice(TOP_CATEGORIES).reduce((sum, c) => sum + c.tokens, 0),
     limits,
@@ -195,9 +208,8 @@ const refresh = async ($: EngineInterface, showCredits: boolean) => {
 }
 
 export const register: Register = (on, options) => {
-  // The plugin cannot observe the TTL the engine requested, so the person states it.
-  const ttlMs = TTL_MS[String(options.cacheTtl)] ?? TTL_MS['5m']!
-  const cacheWarnMs = ttlMs === TTL_MS['1h'] ? 5 * MINUTE_MS : MINUTE_MS
+  // Used only where the engine reports no promptCache: before a resumed session's first response, and on older versions.
+  const configuredTtlMs = TTL_MS[String(options.cacheTtl)] ?? TTL_MS['5m']!
   const showCost = options.showCost !== false
   const showCredits = options.showCredits === true
   let bootstrapping = false
@@ -222,10 +234,15 @@ export const register: Register = (on, options) => {
       const now = await $.clock.now()
       // The payload times the end of the last response, not the start of its request, so the
       // countdown can run long by that response's generation time until a live one replaces it.
-      const respondedAt = now - e.seconds_since_last_response * SECOND_MS
-      // The engine judges expiry against the TTL it requested, which the plugin is only told.
-      const sentAt = e.prompt_cache_likely_expired === true ? Math.min(respondedAt, now - ttlMs) : respondedAt
-      await update($, cache, () => ({ sentAt, estimated: true }))
+      const idleMs = e.seconds_since_last_response * SECOND_MS
+      // The engine judges expiry against the TTL it requested, so a cache alive past 5 minutes is a 1h one.
+      const ttlMs = e.prompt_cache_likely_expired === false && idleMs > TTL_MS['5m']! ? TTL_MS['1h']! : configuredTtlMs
+      const expiresAt = now - idleMs + ttlMs
+      await update($, cache, () => ({
+        expiresAt: e.prompt_cache_likely_expired === true ? Math.min(expiresAt, now) : expiresAt,
+        ttlMs,
+        estimated: true,
+      }))
     }
     const result = await next(e)
     // A resumed or forked conversation starts with empty session state and no session.start.
@@ -239,8 +256,15 @@ export const register: Register = (on, options) => {
     const result = yield* next(e)
     // Subagents cache their own prefixes; only the main thread's matters for the next prompt.
     if (e.agentId === undefined && result.usage !== null) {
+      const { promptCache }: Usage = await $.session.usage()
       const cached = result.usage.cache_read_input_tokens + result.usage.cache_creation_input_tokens > 0
-      await update($, cache, () => (cached ? { sentAt, estimated: false } : null))
+      const reading =
+        promptCache !== undefined
+          ? engineCache(promptCache)
+          : cached
+            ? { expiresAt: sentAt + configuredTtlMs, ttlMs: configuredTtlMs, estimated: false }
+            : null
+      await update($, cache, () => reading)
     }
     // session.measure fires only when a turn ends, so a long turn would keep the fill it started with.
     if (e.agentId === undefined && stepRefresh === null) {
@@ -331,11 +355,12 @@ export const register: Register = (on, options) => {
     const rows: RenderElement[] = []
 
     if (c !== null && mainInView) {
-      const left = c.sentAt + ttlMs - now
+      const left = c.expiresAt - now
+      const warnMs = c.ttlMs === TTL_MS['1h'] ? 5 * MINUTE_MS : MINUTE_MS
       rows.push(
         <Box flexDirection="row" key="cache">
           {label('Cache')}
-          <Text color={left > cacheWarnMs ? undefined : 'warning'}>{left > 0 ? clock(left) : 'expired'}</Text>
+          <Text color={left > warnMs ? undefined : 'warning'}>{left > 0 ? clock(left) : 'expired'}</Text>
           {left > 0 && c.estimated ? <Text dimColor>{'  estimated'}</Text> : null}
         </Box>,
       )
@@ -389,7 +414,7 @@ export const register: Register = (on, options) => {
           <Text wrap="truncate-end">
             {s.top.map((c, i) => <Text color={c.color}>{FULL.repeat(cells[i] ?? 0)}</Text>)}
             <Text dimColor>{FULL.repeat(unattributed) + EMPTY.repeat(CONTEXT_BAR_CELLS - filled)}</Text>
-            {s.percent === null || s.tokens === null ? ' --' : ` ${s.percent}%  ${tokens(s.tokens)} / ${tokens(s.window)}`}
+            {s.percent === null || s.tokens === null ? ' --' : ` ${s.percent}%  ${tokens(s.tokens)} / ${tokens(s.limit)}`}
             {s.top.map(c => (
               <Text>
                 {'   '}
